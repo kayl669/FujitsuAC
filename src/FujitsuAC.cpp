@@ -104,54 +104,12 @@ namespace FujitsuAC {
         this->bridge->loop();
     }
 
-    String FujitsuAC::getConfigValue(String qs, String key) {
-        int start = qs.indexOf(key + "=");
-        if (start == -1) return "";
-
-        start += key.length() + 1;
-        int end = qs.indexOf("&", start);
-        if (end == -1) end = qs.length();
-
-        return this->urlDecode(qs.substring(start, end));
-    }
-
-    String FujitsuAC::urlDecode(const String &s) {
-        String out;
-        out.reserve(s.length());
-
-        for (int i = 0; i < s.length(); i++) {
-            char c = s[i];
-
-            if (c == '+') {
-                out += ' ';
-            } else if (c == '%' && i + 2 < s.length()) {
-                char h1 = s[i + 1];
-                char h2 = s[i + 2];
-
-                int v1 = isdigit(h1) ? h1 - '0' : toupper(h1) - 'A' + 10;
-                int v2 = isdigit(h2) ? h2 - '0' : toupper(h2) - 'A' + 10;
-
-                out += char((v1 << 4) | v2);
-                i += 2;
-            } else {
-                out += c;
-            }
+    void FujitsuAC::saveConfig() {
+        // The web server has already decoded the form values: they are saved as they are
+        for (const char *key : {"wifi-ssid", "wifi-pw", "mqtt-ip", "mqtt-port", "mqtt-user", "mqtt-pw", "device-name",
+                                "ota-pw", "protocol", "clim-profile-id"}) {
+            _config.setValue(key, server.arg(key));
         }
-
-        return out;
-    }
-
-    void FujitsuAC::parseConfig(String content) {
-        _config.setValue("wifi-ssid", getConfigValue(content, "wifi-ssid"));
-        _config.setValue("wifi-pw", getConfigValue(content, "wifi-pw"));
-        _config.setValue("mqtt-ip", getConfigValue(content, "mqtt-ip"));
-        _config.setValue("mqtt-port", getConfigValue(content, "mqtt-port"));
-        _config.setValue("mqtt-user", getConfigValue(content, "mqtt-user"));
-        _config.setValue("mqtt-pw", getConfigValue(content, "mqtt-pw"));
-        _config.setValue("device-name", getConfigValue(content, "device-name"));
-        _config.setValue("ota-pw", getConfigValue(content, "ota-pw"));
-        _config.setValue("protocol", getConfigValue(content, "protocol"));
-        _config.setValue("clim-profile-id", getConfigValue(content, "clim-profile-id"));
 
         isFallbackAp = false;
         fallbackApReason = FallbackApReason::None;
@@ -190,13 +148,20 @@ namespace FujitsuAC {
         IPAddress apGateway(192,168,1,1);
         IPAddress apSubnet(255,255,255,0);
 
-        WiFi.softAPConfig(apIP, apGateway, apSubnet);
+        // Default DHCP lease range, the device is announced as DNS server
+        WiFi.softAPConfig(apIP, apGateway, apSubnet, IPAddress(), apIP);
 
         char accessPointName[64];
         snprintf(accessPointName, sizeof(accessPointName), "faircon-%s", _config.getUniqueId().c_str());
 
         if (!WiFi.softAP(accessPointName)) {
             ESP.restart();
+        }
+
+        // Captive portal: clients open the configuration page on their own
+        WiFi.AP.enableDhcpCaptivePortal();
+        if (!dnsServer.start(53, "*", apIP)) {
+            Serial.println("[WEB] Captive portal DNS server failed to start");
         }
 
         this->server.begin();
@@ -359,6 +324,16 @@ namespace FujitsuAC {
         return s;
     }
 
+    // Escapes a value inserted in an HTML attribute or text.
+    String FujitsuAC::htmlEscape(const String &v) const {
+        String s = v;
+        s.replace("&", "&amp;");
+        s.replace("\"", "&quot;");
+        s.replace("<", "&lt;");
+        s.replace(">", "&gt;");
+        return s;
+    }
+
     String FujitsuAC::profilesHtml() const {
         const String savedId = _config.getClimProfileId();
         bool isSavedIdListed = false;
@@ -470,18 +445,11 @@ namespace FujitsuAC {
             return;
         }
 
-        String content;
-        for (uint8_t i = 0; i < server.args(); i++) {
-            if (i)content += '&';
-            content += server.argName(i);
-            content += '=';
-            content += server.arg(i);
-        }
-        parseConfig(content);
-        String s = loadResource("/message.html");
-        s.replace("{{TITLE}}", "ESP32 restart");
-        s.replace("{{COUNT}}", "10");
-        s.replace("{{MESSAGE}}", "<div class=\"notice success\">Configuration saved. Restarting…</div>");
+        saveConfig();
+        // The device leaves its current address: the page waits for the new one, built from the name just entered
+        // (_config still holds the previous values)
+        String s = loadResource("/saved.html");
+        s.replace("{{URL}}", htmlEscape("http://" + server.arg("device-name") + ".local/"));
         server.send(200, "text/html; charset=utf-8", s);
         delay(2000);
         ESP.restart();
@@ -501,6 +469,17 @@ namespace FujitsuAC {
         ESP.restart();
     }
 
+    // In setup mode, the connectivity checks of the clients (generate_204, hotspot-detect.html, connecttest.txt...)
+    // end up here: redirecting them is what makes the system open the captive portal.
+    void FujitsuAC::handleNotFound() {
+        if (isAPState()) {
+            server.sendHeader("Location", "http://" + WiFi.softAPIP().toString() + "/", true);
+            server.send(302, "text/plain", "Redirecting to the setup page");
+            return;
+        }
+        server.send(404, "text/plain", "Not found");
+    }
+
     void FujitsuAC::setupWebServer() {
         server.on("/", HTTP_GET, [this]() { handleRoot(); });
         server.on("/style.css", HTTP_GET, [this]() { sendResource("/style.css", "text/css; charset=utf-8"); });
@@ -511,6 +490,6 @@ namespace FujitsuAC {
         server.on("/config", HTTP_GET, [this]() { handleConfigGet(); });
         server.on("/config", HTTP_POST, [this]() { handleConfigPost(); });
         server.on("/restart", HTTP_GET, [this]() { handleRestart(); });
-        server.onNotFound([this]() { server.send(404, "text/plain", "Not found"); });
+        server.onNotFound([this]() { handleNotFound(); });
     }
 }

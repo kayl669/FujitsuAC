@@ -179,9 +179,9 @@ pio run -e esp32-ota -t upload --upload-port 192.168.0.15
 #### Configuring credentials
 1. When controller boots up, it will create access point *faircon-uniqueId* (default password is *faircon9*)
 2. Connect to this access point with your computer/mobile phone
-3. Go to 192.168.1.1
+3. The phone or computer offers to sign in to the network and opens the configuration page (captive portal). If it does not, go to 192.168.1.1
 4. Fill in WiFi, MQTT credentials, name your device and click Submit. (Device password will be used in OTA updates and WiFi AP)
-5. Dongle will reboot and connect to your wifi network.
+5. Dongle will reboot and connect to your wifi network. Reconnect to that network: the page then moves to the dashboard, `http://<device-name>.local/`. The window of the captive portal usually closes with the setup network, in which case open this address in your browser.
 6. If everything is ok, new AC device should appear in HomeAssistant MQTT integration
 
 #### OTA Update

@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <title>Configuration saved</title>
+    <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<main class="container">
+    <section class="card center"><h1>Configuration saved</h1>
+        <div class="notice success">The device is restarting and joining your Wi-Fi network.</div>
+        <p>Connect to that network: the dashboard opens as soon as the device answers.</p>
+        <p><a id="target" href="{{URL}}">{{URL}}</a></p>
+        <p class="muted">If this window closes or nothing happens, open this address in your browser.</p></section>
+</main>
+<script>
+    const target = document.getElementById('target').href;
+
+    async function waitForDevice() {
+        const abort = new AbortController();
+        const timeout = setTimeout(() => abort.abort(), 3000);
+        try {
+            // Any answer will do: the stylesheet needs no login
+            await fetch(new URL('/style.css', target), {mode: 'no-cors', cache: 'no-store', signal: abort.signal});
+            location.href = target;
+        } catch (e) {
+            setTimeout(waitForDevice, 2000);
+        } finally {
+            clearTimeout(timeout);
+        }
+    }
+
+    // Leaves the device the time to restart, so that the setup network does not answer instead
+    setTimeout(waitForDevice, 8000);
+</script>
+</body>
+</html>
