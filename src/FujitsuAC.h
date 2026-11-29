@@ -8,6 +8,7 @@
 #include <LittleFS.h>
 #include <NetworkClient.h>
 #include <WiFiAP.h>
+#include <DNSServer.h>
 
 //OTA
 #include <ESPmDNS.h>
@@ -41,6 +42,8 @@ namespace FujitsuAC {
             Config _config;
 
             WebServer server;
+            // Captive portal of the setup access point: every host name resolves to the device
+            DNSServer dnsServer;
 
             WiFiClient espClient;
             PubSubClient _mqttClient;
@@ -51,9 +54,7 @@ namespace FujitsuAC {
             bool webOtaAuthorized = false;
             bool littleFsReady = false;
 
-            String getConfigValue(String qs, String key);
-            String urlDecode(const String &s);
-            void parseConfig(String content);
+            void saveConfig();
 
             void handleResetButton();
 
@@ -70,7 +71,9 @@ namespace FujitsuAC {
             void sendResource(const char *path, const char *contentType);
             String profilesHtml() const;
             String jsonEscape(const String &value) const;
+            String htmlEscape(const String &value) const;
             void handleRoot();
+            void handleNotFound();
             void handleApiStatus();
             void handleAction();
             void handleConfigGet();
